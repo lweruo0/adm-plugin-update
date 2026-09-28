@@ -6,6 +6,9 @@
  * ausgeschlossen und bleibt bei einem Update dieses Plugins erhalten.
  */
 return [
+    // Ordner relativ zum Admidio-Stammverzeichnis, in dem die Plugins installiert sind
+    'install_folder_name' => 'adm_plugins',
+
     // GitHub-Benutzer oder -Organisation, unter dem die Repositories liegen
     'github_owner' => 'lweruo0',
 
@@ -26,14 +29,32 @@ return [
         'winner' => [
             'label' => 'Winner Import',
             'repo'  => 'winner-import',
+            'folder' => 'winner-import',
         ],
         'arbeitsdienst' => [
             'label' => 'Arbeitsdienst',
             'repo'  => 'arbeitsdienst',
+            'folder' => 'arbeitsdienst',
         ],
         'wpusersync' => [
             'label' => 'WP User Sync (API)',
             'repo'  => 'WpUserSync',
+            'folder' => 'WpUserSync',
         ],
+        'adm-data-checks' => [
+            'label' => 'Daten Checks',
+            'repo'  => 'adm-data-checks',
+            'folder' => 'adm-data-checks',
+        ],
+        'awards' => [
+            'label' => 'Ehrungen',
+            'repo'  => 'awards',
+            'folder' => 'awards',
+        ],      
+         'MembershipFee' => [
+            'label' => 'Mitgliedsbeitrag',
+            'repo'  => 'Mitgliedsbeitrag',
+            'folder' => 'MembershipFee',
+        ],   
     ],
 ];

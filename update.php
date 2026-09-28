@@ -365,8 +365,13 @@ try {
         throw new RuntimeException('config.php fehlt. Bitte config_sample.php nach config.php kopieren und anpassen.');
     }
     $config = require $configFile;
-    if (!is_array($config) || empty($config['github_owner']) || empty($config['plugins']) || !is_array($config['plugins'])) {
-        throw new RuntimeException('config.php ist unvollständig: github_owner und plugins müssen gesetzt sein.');
+    if (!is_array($config)
+        || empty($config['install_folder_name'])
+        || empty($config['github_owner'])
+        || empty($config['plugins'])
+        || !is_array($config['plugins'])
+    ) {
+        throw new RuntimeException('config.php ist unvollständig: install_folder_name, github_owner und plugins müssen gesetzt sein.');
     }
     // Abwärtskompatibel: Token aus adm_my_files/config.php ($githubtoken) verwenden, wenn keins gesetzt ist.
     $token = (string) ($config['github_token'] ?? '');
@@ -374,7 +379,7 @@ try {
         $token = (string) $GLOBALS['githubtoken'];
     }
 
-    $pluginsPath  = dirname(__DIR__);
+    $pluginsPath  = $rootPath . DIRECTORY_SEPARATOR . $config['install_folder_name'];
     $tempBasePath = (defined('ADMIDIO_PATH') && defined('FOLDER_DATA') && is_writable(ADMIDIO_PATH . FOLDER_DATA))
         ? ADMIDIO_PATH . FOLDER_DATA
         : sys_get_temp_dir();
