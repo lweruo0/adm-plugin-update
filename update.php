@@ -14,10 +14,15 @@ use Admidio\UI\Presenter\PagePresenter;
 use Admidio\Infrastructure\Utils\SecurityUtils;
 use Admidio\Infrastructure\Exception;
 
+require_once(__DIR__ . '/classes/GitHubVersionChecker.php');
+
 final class GitHubPluginUpdater
 {
     /** @var array<int, array{type: string, text: string}> */
     private array $messages = [];
+
+    /** Zeitstempel der Dateien im zuletzt entpackten ZIP (entspricht dem Commit-Zeitpunkt) */
+    private int $commitTime = 0;
 
     /**
      * @param string   $owner         GitHub-Benutzer oder -Organisation
@@ -78,6 +83,7 @@ final class GitHubPluginUpdater
             $this->download($repo, $ref, $zipFile);
 
             $source = $this->extract($zipFile, $workDir . DIRECTORY_SEPARATOR . 'extract');
+            $this->writeMarker($source, $plugin, $ref);
 
             if (is_dir($target)) {
                 $this->preserveFiles($target, $source, $preserve);
@@ -200,6 +206,10 @@ final class GitHubPluginUpdater
             throw new RuntimeException('ZIP konnte nicht geöffnet werden (Code ' . $res . ').');
         }
 
+        // GitHub setzt die Dateizeiten im Zipball auf den Commit-Zeitpunkt.
+        $stat             = $zip->numFiles > 0 ? $zip->statIndex(0) : false;
+        $this->commitTime = is_array($stat) ? (int) $stat['mtime'] : 0;
+
         // Zip-Slip-Schutz: keine absoluten Pfade, keine ".."-Segmente, keine Laufwerksangaben.
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $entry    = (string) $zip->getNameIndex($i);
@@ -227,6 +237,45 @@ final class GitHubPluginUpdater
         }
 
         return $extractDir . DIRECTORY_SEPARATOR . $entries[0];
+    }
+
+    /**
+     * Schreibt die Marker-Datei mit dem installierten Stand (Commit, Version, Zeitpunkt)
+     * in den neuen Plugin-Ordner. Der Commit-Hash steckt im Namen des ZIP-Hauptordners
+     * ({owner}-{repo}-{sha}).
+     *
+     * @param string $source Entpackter Plugin-Ordner
+     * @param array  $plugin Plugin-Konfiguration
+     * @param string $ref    Geladener Branch, Tag oder Commit (leer = Default-Branch)
+     */
+    private function writeMarker(string $source, array $plugin, string $ref): void
+    {
+        $commit = preg_match('/-([0-9a-f]{7,40})$/i', basename($source), $match) === 1 ? strtolower($match[1]) : '';
+
+        $versionFile = GitHubVersionChecker::findVersionFile($source, (string) ($plugin['version_file'] ?? ''));
+        $version     = $versionFile !== ''
+            ? GitHubVersionChecker::parseVersion((string) @file_get_contents($source . DIRECTORY_SEPARATOR . $versionFile), $versionFile)
+            : ['version' => '', 'date' => ''];
+
+        $data = [
+            'repo'        => (string) $plugin['repo'],
+            'ref'         => $ref,
+            'commit'      => $commit,
+            'commitDate'  => $this->commitTime > 0 ? date('c', $this->commitTime) : '',
+            'version'     => $version['version'],
+            'versionDate' => $version['date'],
+            'installedAt' => date('c'),
+        ];
+
+        $file = $source . DIRECTORY_SEPARATOR . GitHubVersionChecker::MARKER_FILE;
+        if (@file_put_contents($file, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) === false) {
+            $this->log('warning', 'Installierter Stand konnte nicht vermerkt werden (' . GitHubVersionChecker::MARKER_FILE . ').');
+            return;
+        }
+        if ($commit !== '') {
+            $this->log('info', 'Commit-Stand: ' . substr($commit, 0, 7)
+                . ($version['version'] !== '' ? ', Version ' . $version['version'] : '') . '.');
+        }
     }
 
     /**
@@ -351,6 +400,37 @@ function e(string $text): string
     return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+/** Formatiert ein Datum (ISO oder TT.MM.JJJJ) als TT.MM.JJJJ. */
+function formatDate(string $value): string
+{
+    if ($value === '') {
+        return '';
+    }
+    $timestamp = strtotime($value);
+    return $timestamp === false ? $value : date('d.m.Y', $timestamp);
+}
+
+/**
+ * Baut den Zelleninhalt für einen Stand (Version und Commit).
+ *
+ * @param array  $state         Stand mit version, date, commit, commitDate
+ * @param string $commitBaseUrl URL, an die der Commit-Hash angehängt wird
+ */
+function renderState(array $state, string $commitBaseUrl): string
+{
+    $lines = [];
+    if ($state['version'] !== '') {
+        $lines[] = '<strong>' . e($state['version']) . '</strong>'
+            . ($state['date'] !== '' ? ' <small class="text-muted">' . e(formatDate($state['date'])) . '</small>' : '');
+    }
+    if ($state['commit'] !== '') {
+        $lines[] = '<a href="' . e($commitBaseUrl . rawurlencode($state['commit'])) . '" target="_blank" rel="noopener">'
+            . '<code>' . e(substr($state['commit'], 0, 7)) . '</code></a>'
+            . ($state['commitDate'] !== '' ? ' <small class="text-muted">' . e(formatDate($state['commitDate'])) . '</small>' : '');
+    }
+    return $lines === [] ? '<span class="text-muted">–</span>' : implode('<br>', $lines);
+}
+
 try {
     $rootPath = dirname(__DIR__, 2);
     require_once($rootPath . '/system/common.php');
@@ -419,27 +499,73 @@ try {
         }
     }
 
+    // Installierte Stände lesen, GitHub-Stände abfragen (zwischengespeichert)
+    $getRefresh = admFuncVariableIsValid($_GET, 'refresh', 'bool', ['defaultValue' => false]);
+    $checker    = new GitHubVersionChecker(
+        (string) $config['github_owner'],
+        $token,
+        $pluginsPath,
+        $tempBasePath . DIRECTORY_SEPARATOR . 'plugin-update-cache.json'
+    );
+
+    $localStates  = [];
+    $versionFiles = [];
+    foreach ($config['plugins'] as $key => $plugin) {
+        $localStates[$key] = $checker->getLocalState($plugin);
+        // Reihenfolge: konfigurierte Datei, lokal gefundene Datei, Standardpfad
+        $versionFiles[(string) $key] = (string) ($plugin['version_file'] ?? '')
+            ?: $localStates[$key]['versionFile']
+            ?: GitHubVersionChecker::VERSION_FILE_CANDIDATES[0];
+    }
+    $remoteStates = $checker->getRemoteStates($config['plugins'], $versionFiles, $getRefresh);
+
+    $fetchedTimes = array_filter(array_column($remoteStates, 'fetchedAt'));
+    $fetchedAt    = $fetchedTimes !== [] ? min($fetchedTimes) : time();
+    $html .= '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">'
+        . '<small class="text-muted">GitHub-Stand abgefragt am ' . e(date('d.m.Y \u\m H:i', $fetchedAt)) . ' Uhr'
+        . ' (wird ' . (GitHubVersionChecker::CACHE_TTL / 60) . ' Minuten zwischengespeichert)</small>'
+        . '<a class="btn btn-sm btn-outline-secondary" href="' . e($pluginUrl . '?refresh=1') . '">'
+        . '<i class="bi bi-arrow-clockwise"></i> Jetzt auf GitHub prüfen</a>'
+        . '</div>';
+
     // Übersicht mit Update-Buttons
     $csrfToken = $gCurrentSession->getCsrfToken();
     $html .= '<div class="table-responsive"><table class="table table-hover align-middle">'
-        . '<thead><tr><th>Plugin</th><th>Repository</th><th>Ordner</th><th>Status</th><th></th></tr></thead><tbody>';
+        . '<thead><tr><th>Plugin</th><th>Repository</th><th>Ordner</th><th>Installiert</th>'
+        . '<th>GitHub</th><th>Status</th><th></th></tr></thead><tbody>';
 
     foreach ($config['plugins'] as $key => $plugin) {
         $repo      = (string) ($plugin['repo'] ?? '');
         $label     = (string) ($plugin['label'] ?? $repo);
-        $folder    = (string) ($plugin['folder'] ?? strtolower($repo));
+        $folder    = GitHubVersionChecker::folderOf($plugin);
         $repoUrl   = 'https://github.com/' . rawurlencode((string) $config['github_owner']) . '/' . rawurlencode($repo);
-        $installed = is_dir($pluginsPath . DIRECTORY_SEPARATOR . $folder);
+        $local     = $localStates[$key];
+        $remote    = $remoteStates[(string) $key];
+        $installed = $local['installed'];
         $refLabel  = !empty($plugin['ref']) ? ' <span class="text-muted">@' . e((string) $plugin['ref']) . '</span>' : '';
-        $status    = $installed
-            ? '<span class="badge bg-success">installiert</span>'
-            : '<span class="badge bg-secondary">nicht installiert</span>';
+
+        $compare = GitHubVersionChecker::compare($local, $remote);
+        $status  = '<span class="badge bg-' . e($compare['type']) . '"'
+            . ($compare['hint'] !== '' ? ' title="' . e($compare['hint']) . '"' : '') . '>'
+            . e($compare['text']) . '</span>';
+
+        $localCell = $installed
+            ? renderState($local, $repoUrl . '/commit/')
+            : '<span class="text-muted">–</span>';
+        if ($installed && $local['commit'] === '' && $local['installedAt'] === '') {
+            $localCell .= '<br><small class="text-muted">Commit unbekannt</small>';
+        }
+        $remoteCell = $remote['error'] !== ''
+            ? '<span class="text-muted" title="' . e($remote['error']) . '">nicht abrufbar</span>'
+            : renderState($remote, $repoUrl . '/commit/');
 
         $html .= '<tr>'
             . '<td>' . e($label) . '</td>'
             . '<td><a href="' . e($repoUrl) . '" target="_blank" rel="noopener">'
             . e($config['github_owner'] . '/' . $repo) . '</a>' . $refLabel . '</td>'
             . '<td><code>' . e($folder) . '</code></td>'
+            . '<td>' . $localCell . '</td>'
+            . '<td>' . $remoteCell . '</td>'
             . '<td>' . $status . '</td>'
             . '<td class="text-end">'
             . '<form method="post" action="' . e($pluginUrl) . '" class="d-inline">'

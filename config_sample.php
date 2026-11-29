@@ -25,6 +25,8 @@ return [
     //   folder    Zielordner unterhalb des Plugin-Verzeichnisses (optional, Standard: repo in Kleinbuchstaben)
     //   ref       Branch, Tag oder Commit (optional, Standard: Default-Branch des Repositories)
     //   preserve  zusätzliche Dateien, die nur für dieses Plugin erhalten bleiben (optional)
+    //   version_file  Datei mit der Versionsnummer, relativ zum Plugin-Ordner (optional). Ohne Angabe
+    //             wird nach system/version.php, version.php und composer.json gesucht.
     'plugins' => [
         'winner' => [
             'label' => 'Winner Import',
@@ -55,6 +57,7 @@ return [
             'label' => 'Mitgliedsbeitrag',
             'repo'  => 'Mitgliedsbeitrag',
             'folder' => 'MembershipFee',
+            'version_file' => 'system/version.php',
         ],   
     ],
 ];

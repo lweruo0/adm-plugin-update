@@ -49,6 +49,37 @@ Das Plugin prüft die Administrator-Rechte zusätzlich selbst. Die Einschränkun
 Updates werden ausschließlich per POST mit Admidio-CSRF-Token ausgelöst und sind
 Administratoren vorbehalten.
 
+## Versionsanzeige
+
+Die Übersicht zeigt für jedes Plugin den installierten Stand und den Stand auf GitHub
+(gleicher Branch bzw. `ref` wie beim Update, ohne `ref` der Default-Branch) und vergleicht beide.
+
+**Versionsnummer:** Gelesen wird die Datei aus `version_file` oder, ohne Angabe, die erste
+vorhandene von `system/version.php` (`$plugin_version`, `$plugin_stand`), `version.php` und
+`composer.json` (`"version"`). Die Datei auf GitHub wird über
+`/repos/{owner}/{repo}/contents/{pfad}` geladen. Beide Dateien werden nur per regulärem
+Ausdruck bzw. als JSON ausgewertet und nie ausgeführt.
+
+**Commit-Stand:** Bei jeder Installation schreibt der Updater die Datei `.plugin-update.json`
+mit Commit-Hash, Commit-Datum, Version und Installationszeitpunkt in den Plugin-Ordner. Auf
+GitHub wird der neueste Commit über `/repos/{owner}/{repo}/commits/{ref}` abgefragt. Plugins,
+die noch nie über dieses Plugin installiert wurden, haben die Datei nicht; ihr Commit-Stand ist
+bis zum ersten Update „unbekannt“.
+
+| Status | Bedeutung |
+|---|---|
+| aktuell | Version und (falls bekannt) Commit stimmen überein |
+| Update verfügbar | neuere Version oder anderer Commit auf GitHub |
+| neuere Commits | gleiche Versionsnummer, aber anderer Commit auf GitHub |
+| lokal neuer | installierte Version ist höher als auf GitHub |
+| unbekannt | weder Versionsnummern noch Commits auf beiden Seiten bekannt |
+| nicht abrufbar | GitHub-Abfrage fehlgeschlagen (Details im Tooltip) |
+
+Die GitHub-Abfragen laufen parallel und werden 10 Minuten in
+`adm_my_files/plugin-update-cache.json` zwischengespeichert (fehlgeschlagene Abfragen nicht).
+**Jetzt auf GitHub prüfen** übergeht den Zwischenspeicher. Pro Plugin fallen höchstens zwei
+API-Aufrufe an; ohne Token erlaubt GitHub 60 Aufrufe pro Stunde, mit Token 5000.
+
 ## Voraussetzungen
 
 - Admidio 5, PHP 8.1 oder neuer
