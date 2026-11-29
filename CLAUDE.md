@@ -59,4 +59,7 @@ Die wichtigsten Regeln daraus, die in diesem Repo gelten:
   `AbstractCheck` werden auch in der README (Abschnitte „Eigene Prüfung anlegen“ und „Aufbau“)
   nachgetragen.
 - **Nicht ins Repo**: `config.php`, IDE-Ordner (siehe `.gitignore`).
-
+- **Version pflegen**: Bei jeder ausgelieferten Änderung `$plugin_version` in `version.php`
+  erhöhen (Semantic Versioning: Fehlerbehebung = Patch, neue Funktion = Minor, inkompatible
+  Änderung = Major) und `$plugin_stand` auf das aktuelle Datum setzen. Die Datei wird vom Plugin
+  „Update eigene GitHub-Plugins“ (adm-plugin-update) ausgewertet.
